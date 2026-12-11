@@ -1,0 +1,5 @@
+# Paths kept in this repository but left out of the public copy on GitHub.
+# One path per line (a folder covers everything under it); tests/test_publish_hygiene.py skips them too.
+compose.yaml
+CLAUDE.md
+.forgejo

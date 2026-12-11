@@ -1,11 +1,22 @@
+.*
+**/__pycache__
 *.pyc
 build
 dist
 docs
 *.egg-info
 venv
-client.pem
 run/
 MANIFEST
 MANIFEST.in
 .pyre/
+# local runtime state and debug output (lives on the /data volume in Docker)
+*.pem
+*.crt
+logs/
+debug/
+debug_snaps/
+go2rtc/
+Web/data/
+Unifi/camera_data/*.json
+Unifi/camera_data/*.json.new

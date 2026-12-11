@@ -2,7 +2,7 @@
 Minimal ONVIF probe using the raw SOAP client.
 
 Examples:
-  python -m Web.onvif_probe --host 192.168.0.42 --user admin --password pass --stream-uris
+  python -m Web.onvif_probe --host 192.0.2.42 --user admin --password pass --stream-uris
 """
 
 from __future__ import annotations

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UniFi Bridge</title>
+  <!-- Light or dark before the first paint (DESIGN.md §2): the saved choice, else the system's. -->
+  <script>(function(){var r=document.documentElement,m="auto";try{m=localStorage.getItem("bridge-mode")||"auto"}catch(e){}r.setAttribute("data-mode",m==="light"||m==="dark"?m:(window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"))})()</script>
+  <link rel="icon" href="/static/favicon.ico">
+  <link rel="stylesheet" href="/static/fonts/fonts.css">
+  <link rel="stylesheet" href="/static/bridge/bridge.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="rail">
+      <a class="brand" href="#/">
+        <span class="brand-mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"></path></svg></span>
+        <span>
+          <span class="brand-name">UniFi Bridge</span>
+          <span class="brand-sub" id="versionLine">–</span>
+        </span>
+      </a>
+      <nav class="mainnav" aria-label="Main">
+        <a href="#/" data-nav="status">Status</a>
+        <a href="#/cameras" data-nav="cameras">Cameras</a>
+        <a href="#/sensors" data-nav="sensors" hidden>Sensors</a>
+        <a href="#/modules" data-nav="modules">Modules</a>
+        <a href="#/logs" data-nav="logs">Logs</a>
+      </nav>
+      <div class="rail-foot">
+        <div class="protect" id="protectLine"><span class="dot" aria-hidden="true"></span><span>Protect</span></div>
+        <div class="modepick">
+          <span id="modeLabel">Theme</span>
+          <div class="seg" role="group" aria-labelledby="modeLabel" id="modePick">
+            <button type="button" data-mode="auto" aria-pressed="false">Auto</button>
+            <button type="button" data-mode="light" aria-pressed="false">Light</button>
+            <button type="button" data-mode="dark" aria-pressed="false">Dark</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <main id="view" class="page" tabindex="-1"></main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/static/bridge/bridge.js"></script>
+</body>
+</html>

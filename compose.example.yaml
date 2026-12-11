@@ -1,0 +1,57 @@
+# UniFi Bridge: an example Docker Compose file. Copy it to compose.yaml and change the lines marked CHANGE.
+#
+#   cp compose.example.yaml compose.yaml
+#   docker compose up -d --build
+#
+# The Bridge needs its own address on your LAN (a macvlan network), so UniFi Protect can find it by broadcast
+# (UDP 10001) and adopt it (HTTPS 443) like a real UniFi camera. The web page is on port 8000 of that address.
+# With macvlan the Docker host itself cannot reach the container: open the page from another machine.
+#
+# The addresses below are documentation examples (192.0.2.0/24, MAC 00:00:5E:00:53:xx) and do not work as they
+# are: replace them with values from your own network.
+name: unifi-cam-proxy
+
+services:
+  unifi-cam-proxy:
+    build:
+      context: .
+      dockerfile: docker/bridge/Dockerfile
+      # args:
+      #   # For an NVIDIA GPU, build on Frigate's TensorRT image (and add the NVIDIA runtime, see README.md).
+      #   FRIGATE_IMAGE: ghcr.io/blakeblackshear/frigate:stable-tensorrt
+    image: unifi-cam-proxy:bridge
+    container_name: unifi-cam-proxy
+    hostname: unifi-cam-proxy
+    restart: unless-stopped
+    # Frigate's processes share memory through /dev/shm. Raise it for many cameras or high resolutions.
+    shm_size: "256mb"
+    # Optional: an Intel iGPU for Frigate's detector (OpenVINO) and video decoding (VAAPI). Find the node with
+    # `ls -l /dev/dri/by-path/` on the host; without it, Frigate detects on the CPU.
+    # devices:
+    #   - /dev/dri/renderD128:/dev/dri/renderD128
+    #   # An Intel NPU (detection only):
+    #   - /dev/accel/accel0:/dev/accel/accel0
+    environment:
+      TZ: Etc/UTC                        # CHANGE: your time zone, e.g. Europe/Berlin
+    volumes:
+      - data:/data                       # camera settings, certificates, go2rtc streams, web settings
+      - frigate:/config                  # Frigate's config, database and model files
+    networks:
+      lan:
+        ipv4_address: 192.0.2.10         # CHANGE: a free address on your LAN, outside your DHCP range
+    # A fixed MAC keeps the Bridge's address and identity the same after every restart.
+    mac_address: "00:00:5E:00:53:10"     # CHANGE: e.g. a locally administered address starting with 02:
+
+networks:
+  lan:
+    driver: macvlan
+    driver_opts:
+      parent: eth0                       # CHANGE: the host's network interface on that LAN (ip link)
+    ipam:
+      config:
+        - subnet: 192.0.2.0/24           # CHANGE: your LAN's subnet
+          gateway: 192.0.2.1             # CHANGE: your LAN's router
+
+volumes:
+  data:
+  frigate:

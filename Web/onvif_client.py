@@ -46,6 +46,11 @@ class OnvifSoapClient:
     def endpoint(self, path: str) -> str:
         return f"{self.scheme}://{self.host}:{self.port}{path}"
 
+    def request(self, url: str, namespace: str, operation: str, inner: str = "") -> str:
+        """Any ONVIF operation, e.g. request(url, ".../ptz/wsdl", "GetNodes"); returns the response XML."""
+        body = f'    <{operation} xmlns="{namespace}">{inner}</{operation}>\n'
+        return self._request_versions(url, body, f"{namespace}/{operation}")
+
     def get_media_xaddr(self, device_url: str) -> Optional[str]:
         body = '    <GetServices xmlns="http://www.onvif.org/ver10/device/wsdl"><IncludeCapability>false</IncludeCapability></GetServices>\n'
         try:

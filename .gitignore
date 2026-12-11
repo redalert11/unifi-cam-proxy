@@ -17,11 +17,8 @@ Web/tapo_stream_probe.py
 *.pem
 *.crt
 
-#ignore test scripts
-test-dev/*
-!test-dev/parser/
-test-dev/parser/protect_artifacts
-!test-dev/parser/dev_parser_unifi_protect_messages.py
+#ignore local scratch scripts and captures
+test-dev/
 
 #ignore Debug_Snaps folder
 debug_snaps
@@ -31,3 +28,24 @@ go2rtc/
 
 #ignore logs
 logs/
+# ignore local debug output
+debug/
+
+# local virtualenvs (agents create .venv for checks)
+.venv/
+venv/
+
+# detector models: generated binaries, kept out of git (docs/frigate.md)
+*.onnx
+
+# Bridge runtime data (web settings, ESPHome device keys)
+Web/data/
+
+# video player clips and encodes (Unifi/sim/player.py; they live in /data/media, never in git)
+*.mp4
+*.m4v
+*.mov
+*.mkv
+*.webm
+*.h264
+media/

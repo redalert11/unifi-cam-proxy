@@ -6,8 +6,8 @@ import logging
 13701
 | **Field ID (Dec)** | **Field ID (Hex)** | **Field Name**                     | **Length**              | **Example**                            |
 | ------------------ | ------------------ | ---------------------------------- | ----------------------- | -------------------------------------- |
-| 1                  | `0x01`             | `HWADDR`                           | 6 bytes                 | `01:23:45:67:89:ab`                    |
-| 2                  | `0x02`             | `IPINFO`                           | 10 bytes (6 MAC + 4 IP) | `01:23:45:67:89:ab 192.168.1.1`        |
+| 1                  | `0x01`             | `HWADDR`                           | 6 bytes                 | `00:00:5e:00:53:ab`                    |
+| 2                  | `0x02`             | `IPINFO`                           | 10 bytes (6 MAC + 4 IP) | `00:00:5e:00:53:ab 192.0.2.1`        |
 | 3                  | `0x03`             | `FWVERSION`                        | Variable (string)       | `6.5.54`                               |
 | 6                  | `0x06`             | `USERNAME`                         | Variable (string)       | `ubnt`                                 |
 | 7                  | `0x07`             | `SALT`                             | 16 bytes                | `a3 b4 c5 ...`                         |
@@ -23,12 +23,12 @@ import logging
 | 20                 | `0x14`             | `MODEL`                            | Variable (string)       | `UAP-AC-PRO`                           |
 | 21                 | `0x15`             | `MODEL_SHORT`                      | Variable (string)       | `AC-PRO`                               |
 | 23                 | `0x17`             | `MGMT_IS_DEFAULT`                  | 1 byte (bool)           | `1`                                    |
-| 32                 | `0x20`             | `DEVICE_ID`                        | Variable (string)       | `f4:92:bf:12:34:56`                    |
+| 32                 | `0x20`             | `DEVICE_ID`                        | Variable (string)       | `00:00:5e:00:53:56`                    |
 | 38                 | `0x26`             | `CONTROLLER_ID`                    | 16 bytes (UUID)         | `550e8400-e29b-41d4-a716-446655440000` |
 | 43                 | `0x2B`             | `GUID`                             | 16 bytes (UUID)         | `123e4567-e89b-12d3-a456-426614174000` |
 | 44                 | `0x2C`             | `DEVICE_DEFAULT_CREDENTIALS`       | 1 byte                  | `0`                                    |
 | 46                 | `0x2E`             | `ADOPTED_BY_CONTROLLER_UID`        | 16 bytes (UUID)         | `c0ffee00-1234-5678-9abc-def123456789` |
-| 47                 | `0x2F`             | `PRIMARY_ADDRESS`                  | 10 bytes (MAC + IP)     | `f4:92:bf:12:34:56 192.168.1.10`       |
+| 47                 | `0x2F`             | `PRIMARY_ADDRESS`                  | 10 bytes (MAC + IP)     | `00:00:5e:00:53:56 192.0.2.10`       |
 | 129                | `0x81`             | `CUSTOM_AIRMAX_FIELDS`             | Variable (TLV block)    | (nested)                               |
 | 130                | `0x82`             | `CUSTOM_UNIFI_FIELDS`              | Variable (TLV block)    | (nested)                               |
 | 131                | `0x83`             | `CUSTOM_EDGEMAX_FIELDS`            | Variable (TLV block)    | (nested)                               |

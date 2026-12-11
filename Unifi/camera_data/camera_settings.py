@@ -228,6 +228,9 @@ class CameraSettings:
                 "initialized": False,
                 "canAdopt": True,
             },
+            "stream": {
+                "pushMode": "protect_native",
+            },
             "capabilities": {
                 "features": {},
                 "profiles": None,
@@ -353,6 +356,9 @@ class CameraSettings:
                 "initialized": False,
                 "canAdopt": True,
             },
+            "stream": {
+                "pushMode": "protect_native",
+            },
             "capabilities": {},
             "streams": streams or {},
             "wss": {
@@ -385,7 +391,7 @@ class CameraSettings:
         Thread-safe write access to a (possibly nested) setting. Automatically persists to disk.
 
         Usage:
-            settings["uplinkDevice.mac"] = "00:11:22:33:44:55"
+            settings["uplinkDevice.mac"] = "00:00:5E:00:53:01"
         """
         key = self._normalize_key(key)
         if self._is_volatile_key(key):
@@ -414,7 +420,7 @@ class CameraSettings:
         Thread-safe retrieval with fallback for nested keys.
 
         Usage:
-            mac = settings.get("uplinkDevice.mac", "00:00:00:00:00:00")
+            mac = settings.get("uplinkDevice.mac", "00:00:5E:00:53:00")
         """
         if key == "canAdopt":
             stored = self.store.get("management.canAdopt", default=None)

@@ -1,0 +1,3 @@
+#!/command/with-contenv bash
+# Start the UniFi Bridge (camera proxy + GUI) under s6.
+exec /app/docker/bridge/run-bridge.sh

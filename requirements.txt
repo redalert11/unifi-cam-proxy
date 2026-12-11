@@ -13,3 +13,6 @@ flask
 cryptography
 Pillow
 uvicorn
+aioesphomeapi==46.29.1
+onnxruntime
+tokenizers

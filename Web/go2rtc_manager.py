@@ -63,9 +63,33 @@ class Go2RTCManager:
         self._log_buffer = deque(maxlen=log_buffer_size)
         self._process: Optional[subprocess.Popen] = None
         self._lock = threading.RLock()
+        # Extra read-only configs merged by go2rtc after the user's config (simulation sources).
+        # GO2RTC_SIM_CONFIG overrides the path; set it to "" to disable.
+        sim_cfg = os.environ.get("GO2RTC_SIM_CONFIG", str(base_dir / "Unifi" / "sim" / "go2rtc-sim.yaml"))
+        self.extra_config_paths = [Path(sim_cfg)] if sim_cfg.strip() else []
+        # Video player streams (Unifi/sim/player.py), generated from the camera settings; only
+        # loaded while the file exists (a camera has the player on). GO2RTC_PLAYER_CONFIG overrides.
+        player_cfg = os.environ.get("GO2RTC_PLAYER_CONFIG")
+        if player_cfg is None:
+            try:
+                from Unifi.sim.player import go2rtc_config_path
+
+                player_cfg = str(go2rtc_config_path())
+            except Exception:
+                player_cfg = ""
+        if player_cfg.strip():
+            self.extra_config_paths.append(Path(player_cfg))
         self._last_exit: Optional[int] = None
         self._started_at: Optional[float] = None
         self._stopped_at: Optional[float] = None
+
+    def build_command(self, binary: Path, config_file: Path) -> list:
+        """go2rtc command line: the user's config first, then any existing extra configs."""
+        cmd = [str(binary), "-c", str(config_file)]
+        for extra in self.extra_config_paths:
+            if extra.is_file():
+                cmd += ["-c", str(extra.resolve())]
+        return cmd
 
     def _resolve_binary(self) -> Optional[Path]:
         if self.binary_path.is_file():
@@ -254,7 +278,7 @@ class Go2RTCManager:
                 self._rotate_log()
                 log_target = self.log_path.open("a", encoding="utf-8")
             config_file = self.config_path.resolve()
-            cmd = [str(binary), "-c", str(config_file)]
+            cmd = self.build_command(binary, config_file)
             self._process = subprocess.Popen(
                 cmd,
                 stdout=log_target if self.log_to_disk else subprocess.PIPE,

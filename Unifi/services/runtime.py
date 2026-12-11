@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 
 from Unifi.camera_data.camera_settings import CameraSettings
-from Unifi.drivers.camera_factory import build_camera_driver
+from Unifi.drivers.stream_driver import StreamDriver
 from Unifi.utils.logging_utils import setup_logger
 from Unifi.utils.uptime_utils import increment_uptime
 from Unifi.services.api_service import ApiService, ApiServiceStatus
@@ -40,7 +40,7 @@ class ServiceRuntime:
         self.token_event = threading.Event()
         self.stop_event = threading.Event()
 
-        self.driver = build_camera_driver(self.settings, self.wss_log)
+        self.driver = StreamDriver(self.settings, self.wss_log)
 
         self.api_service = ApiService(self.settings, self.api_log, self.token_event)
         self.discovery_service = DiscoveryService(self.settings, self.discovery_log)
@@ -62,6 +62,7 @@ class ServiceRuntime:
             return
         now_ms = int(time.time() * 1000)
         self.settings.update({"upSince": now_ms, "lastSeen": None, "uptime": 0, "connectedSince": None})
+        log_level = self.main_log.level or logging.INFO
         self._uptime_thread = threading.Thread(
             target=increment_uptime,
             args=(self.settings, setup_logger("uptime", log_level)),

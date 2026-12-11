@@ -1,6 +1,8 @@
 import json
+import re
 import hashlib
 import logging
+import os
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional
@@ -67,6 +69,11 @@ except ImportError:
         ServiceRuntime = None  # type: ignore
         UploadService = None  # type: ignore
 
+try:
+    from .service_restore import CAMERA, DISCOVERY, WSS, RestoreStep, restore_services
+except ImportError:
+    from Web.service_restore import CAMERA, DISCOVERY, WSS, RestoreStep, restore_services
+
 app = FastAPI(title="UniFi Cam Proxy Supervisor", version="0.1.0")
 
 static_dir = Path(__file__).parent / "static"
@@ -78,6 +85,7 @@ web_settings_store = SettingsManager(
     web_settings_path,
     defaults={
         "autostart_go2rtc": False,
+        "autostart_services": True,
         "save_go2rtc_logs": True,
         "save_web_logs": True,
     },
@@ -97,7 +105,13 @@ process_state_store = SettingsManager(
     },
 )
 
-manager = Go2RTCManager(log_to_disk=web_settings_store.get("save_go2rtc_logs", True))
+if os.environ.get("UCP_GO2RTC_MODE", "").lower() == "frigate":
+    # Bridge image (built on Frigate): use Frigate's go2rtc as the single stream hub.
+    from Web.frigate_go2rtc import FrigateGo2RTCManager
+
+    manager = FrigateGo2RTCManager(log_to_disk=True)
+else:
+    manager = Go2RTCManager(log_to_disk=web_settings_store.get("save_go2rtc_logs", True))
 
 GO2RTC_API = "http://127.0.0.1:1984"
 
@@ -303,11 +317,105 @@ web_log_path = (Path(__file__).resolve().parent.parent / "logs" / "webserver.log
 WEB_LOG_MAX_BYTES = 5_000_000
 WEB_LOG_BACKUP_COUNT = 3
 
+# In Docker this path is a symlink to /data/camera_data (see Dockerfile).
+CAMERA_DATA_DIR = Path(__file__).resolve().parent.parent / "Unifi" / "camera_data"
+
+restore_logger = logging.getLogger("uvicorn.error")
+
 _unifi_runtime = None
 _unifi_runtime_settings = None
 _wss_runtimes = {}
+
+# Many cameras on the container's one IP (Bridge); see Web/camera_manager.py.
+from Web.camera_manager import CameraManager, CameraManagerError
+
+camera_manager = CameraManager(
+    CAMERA_DATA_DIR,
+    lambda path: ServiceRuntime(CameraSettings(settings_file=str(path))),
+    process_state_store,
+    upload_service_factory=lambda: _get_upload_service(),
+)
 _upload_service = None
 _upload_logger = None
+
+# Bridge GUI API (camera detail, snapshot, system status, remove).
+from Web.bridge_api import build_router as _build_bridge_router
+
+frigate_bridge = None
+if os.environ.get("UCP_GO2RTC_MODE", "").lower() == "frigate":
+    # Detections by Frigate (roadmap Phase 2): config from Protect's settings, events -> Protect.
+    from Web.frigate_bridge import FrigateBridge
+
+    try:
+        from Web.hardware_api import HardwareManager
+
+        hardware_manager = HardwareManager()
+    except Exception:
+        logging.getLogger("app").exception("Hardware choice unavailable: Frigate keeps its default detector")
+        hardware_manager = None
+    frigate_bridge = FrigateBridge(camera_manager, CAMERA_DATA_DIR, hardware=hardware_manager)
+app.include_router(_build_bridge_router(camera_manager, manager, frigate=frigate_bridge))
+# Hardware for Frigate's detection and decoding (docs/frigate.md): the choice and what is available.
+try:
+    from Web.hardware_api import HardwareManager as _HardwareManager, build_router as _build_hardware_router
+
+    app.include_router(_build_hardware_router(
+        (frigate_bridge.hardware if frigate_bridge is not None and frigate_bridge.hardware is not None
+         else _HardwareManager()), frigate=frigate_bridge))
+except Exception:
+    logging.getLogger("app").exception("Hardware API not started")
+# Status page health (Web/bridge_health.py): per camera Protect, streams, recording signals, Frigate.
+from Web.bridge_health import build_health_router as _build_health_router
+
+app.include_router(_build_health_router(camera_manager, frigate=frigate_bridge))
+# Video player for emulated cameras (docs/simulation.md "Video player"): clips, play/stop.
+from Web.sim_player_api import build_router as _build_player_router
+
+app.include_router(_build_player_router(camera_manager, manager, CAMERA_DATA_DIR))
+
+# Onboarding wizard (roadmap Phase 3): discovery, probe, plan, streams and settings.
+from Web.onboarding_api import build_router as _build_onboarding_router
+
+app.include_router(_build_onboarding_router(CAMERA_DATA_DIR, manager))
+
+# Optional modules (docs/modules.md): switches, states, guarded calls, and their additions to a camera's
+# features. The cameras run without them, so nothing here may stop the app from starting.
+from Modules.registry import ModuleRegistry
+from Web.modules_api import build_router as _build_modules_router, require_module
+
+module_registry = ModuleRegistry(web_settings_store)
+app.include_router(_build_modules_router(module_registry))
+try:
+    from Unifi.wss_manager import set_camera_features_hook
+
+    set_camera_features_hook(module_registry.camera_features)
+except Exception:
+    restore_logger.exception("Modules cannot add camera features")
+
+# Sensors: ESPHome devices and their Protect Alarm Manager webhooks (docs/protect-alarm-webhooks.md).
+try:
+    from Modules.sensors import SensorsModule
+    from Web.esphome_bridge import build_router as _build_esphome_router
+    from Web.protect_alarms import build_router as _build_alarms_router
+
+    sensors_module = module_registry.register(SensorsModule())
+    _sensors_on = [Depends(require_module(module_registry, sensors_module.id))]
+    app.include_router(_build_esphome_router(sensors_module.esphome), dependencies=_sensors_on)
+    app.include_router(_build_alarms_router(sensors_module.alarms, sensors_module.esphome), dependencies=_sensors_on)
+except Exception:
+    restore_logger.exception("Sensors module unavailable")
+
+# Doorbell: a camera's doorbell switch and the test ring (Modules/doorbell.py).
+try:
+    from Modules.doorbell import DoorbellModule
+    from Web.doorbell_api import build_router as _build_doorbell_router
+
+    doorbell_module = module_registry.register(DoorbellModule(
+        camera_manager, is_running=lambda: module_registry.entry("doorbell")["state"] == "running"))
+    app.include_router(_build_doorbell_router(camera_manager),
+                       dependencies=[Depends(require_module(module_registry, doorbell_module.id))])
+except Exception:
+    restore_logger.exception("Doorbell module unavailable")
 
 
 def _get_unifi_runtime():
@@ -319,10 +427,20 @@ def _get_unifi_runtime():
     return _unifi_runtime
 
 
+def _discovery_restore_failed() -> bool:
+    """A failed startup restore keeps discovery.running=True as intent, with last_error set."""
+    return bool(process_state_store.get("discovery.last_error", ""))
+
+
+def _discovery_locked() -> bool:
+    """True when a live discovery responder holds the lock (not just a failed restore's intent)."""
+    return bool(process_state_store.get("discovery.running", False)) and not _discovery_restore_failed()
+
+
 def _sync_discovery_state(runtime: "ServiceRuntime"):
     actual_running = bool(runtime.discovery_service.status().running)
     recorded_running = bool(process_state_store.get("discovery.running", False))
-    if recorded_running and not actual_running:
+    if recorded_running and not actual_running and not _discovery_restore_failed():
         process_state_store.update(
             {
                 "discovery.running": False,
@@ -331,7 +449,7 @@ def _sync_discovery_state(runtime: "ServiceRuntime"):
             }
         )
     elif actual_running and not recorded_running:
-        process_state_store.update({"discovery.running": True})
+        process_state_store.update({"discovery.running": True, "discovery.last_error": ""})
 
 
 def _set_unifi_runtime(settings_path: Path):
@@ -412,10 +530,13 @@ def read_log_tail(path: Path, max_lines: int = 200):
 
 @app.get("/")
 def index():
-    index_file = static_dir / "index.html"
+    """Bridge GUI (Web/static/bridge/)."""
+    index_file = static_dir / "bridge" / "index.html"
     if not index_file.exists():
-        raise HTTPException(status_code=404, detail="index.html not found")
+        raise HTTPException(status_code=404, detail="bridge/index.html not found")
     return FileResponse(index_file)
+
+
 
 
 @app.get("/api/go2rtc/status")
@@ -426,13 +547,126 @@ def go2rtc_status():
 @app.on_event("startup")
 def go2rtc_autostart():
     try:
-        if web_settings_store.get("autostart_go2rtc", False):
+        # Player streams follow the camera settings (e.g. after a deploy moved the feed script).
+        from Unifi.sim.player import refresh_go2rtc_config
+
+        refresh_go2rtc_config(CAMERA_DATA_DIR)
+    except Exception:
+        restore_logger.exception("video player streams not refreshed")
+    try:
+        if os.environ.get("UCP_GO2RTC_MODE", "").lower() == "frigate":
+            # Bridge mode: always sync streams + defaults into Frigate's config at startup.
+            # start() restarts Frigate's go2rtc only when the config actually changed.
+            manager.start()
+        elif web_settings_store.get("autostart_go2rtc", False):
             status = manager.status()
             if not status.running:
                 manager.start()
     except Exception:
         # Best-effort autostart
         pass
+
+
+@app.on_event("startup")
+def frigate_bridge_start():
+    if frigate_bridge is not None:
+        try:
+            frigate_bridge.start()
+        except Exception:
+            restore_logger.exception("Frigate bridge failed to start")
+
+
+@app.on_event("startup")
+def modules_start():
+    """Before the cameras are restored, so their first hello already has the modules' features."""
+    try:
+        module_registry.start_all()
+    except Exception:
+        restore_logger.exception("Modules failed to start")
+
+
+@app.on_event("startup")
+def unifi_restore_services():
+    """Restart the UniFi services that were running before this process restarted."""
+    try:
+        enabled = bool(web_settings_store.get("autostart_services", True))
+        state = process_state_store.all()
+        if enabled:
+            # Nothing runs yet in a fresh process, so the recorded flag is only intent. Clear it so
+            # the starts below don't trip over a stale lock; a successful start sets it again and a
+            # failed one writes the intent back through _record_restore_error.
+            process_state_store.update({"discovery.running": False})
+        restore_services(
+            state,
+            enabled=enabled,
+            settings_dir=CAMERA_DATA_DIR,
+            starters={
+                CAMERA: _start_camera,
+                WSS: _start_wss,
+                DISCOVERY: _start_discovery,
+            },
+            discovery_running=lambda: bool(process_state_store.get("discovery.running", False)),
+            record_error=_record_restore_error,
+            logger=restore_logger,
+        )
+    except Exception:
+        # The web UI must come up even if the restore itself breaks.
+        restore_logger.exception("Service restore failed")
+    try:
+        if bool(web_settings_store.get("autostart_services", True)):
+            started = camera_manager.restore()
+            if started:
+                restore_logger.info("Restored %d manager camera(s): %s", len(started), ", ".join(started))
+    except Exception:
+        restore_logger.exception("Camera manager restore failed")
+
+
+@app.get("/api/cameras")
+def cameras_list():
+    """All cameras (one IP): running/adopted state and who holds the adoption slot."""
+    return {"cameras": camera_manager.list(), "adoption_slot": camera_manager.slot}
+
+
+@app.post("/api/cameras/{filename}/start")
+def cameras_start(filename: str):
+    try:
+        return camera_manager.start(filename)
+    except CameraManagerError as exc:
+        raise HTTPException(status_code=409 if "busy" in str(exc) else 400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"start failed: {exc}")
+
+
+@app.post("/api/cameras/{filename}/stop")
+def cameras_stop(filename: str):
+    return camera_manager.stop(filename)
+
+
+@app.post("/api/cameras/{filename}/restart")
+def cameras_restart(filename: str):
+    """Reconnect to Protect so it re-sends all settings (keeps Protect and the Bridge in sync)."""
+    try:
+        return camera_manager.restart(filename)
+    except CameraManagerError as exc:
+        raise HTTPException(status_code=409 if "busy" in str(exc) else 400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"restart failed: {exc}")
+
+
+def _record_restore_error(step: RestoreStep, message: str) -> None:
+    """Keep the recorded intent (so the next restart retries) and surface the error."""
+    if step.kind == CAMERA:
+        process_state_store.update({f"cameras.{step.filename}.last_error": message})
+    elif step.kind == WSS:
+        process_state_store.update({f"cameras.{step.filename}.wss_last_error": message})
+    elif step.kind == DISCOVERY:
+        process_state_store.update(
+            {
+                "discovery.running": True,
+                "discovery.camera": step.filename,
+                "discovery.last_error": message,
+            }
+        )
 
 
 @app.get("/api/go2rtc/config")
@@ -1074,6 +1308,9 @@ def unifi_status():
     }
 
 
+_TOKEN_RE = re.compile(r"(token=)[^&\s'\"]+")
+
+
 @app.get("/api/unifi/logs/sources")
 def unifi_log_sources(prefix: str | None = Query(None)):
     sources = list_log_sources(prefix=prefix)
@@ -1088,6 +1325,8 @@ def unifi_logs(
     if not source:
         raise HTTPException(status_code=400, detail="source is required")
     output = get_log_buffer(source, max_lines=lines)
+    # Protect connection tokens appear in websocket URLs; never send them to the browser.
+    output = [_TOKEN_RE.sub(r"\1***", line) for line in (output or [])]
     return {"source": source, "lines": output}
 
 
@@ -1130,6 +1369,9 @@ def unifi_resolve_mac(payload: dict = Body(...)):
         "filename": filename,
         "exists": exists,
     }
+
+
+from Web.onboarding import stream_entry as _onboarding_stream_entry
 
 
 @app.post("/api/unifi/settings/generate")
@@ -1200,25 +1442,7 @@ def unifi_generate_settings(payload: dict = Body(...)):
                 summary = report.get("summary") or {}
             except Exception:
                 summary = {}
-        video = summary.get("video") or {}
-        audio = summary.get("audio") or {}
-        streams_section[f"stream{idx}"] = {
-            "codec": video.get("codec"),
-            "profile": video.get("profile"),
-            "level": video.get("level"),
-            "pixFmt": video.get("pix_fmt"),
-            "width": video.get("width"),
-            "height": video.get("height"),
-            "fps": (video.get("r_frame_rate") or {}).get("value"),
-            "avgFps": (video.get("avg_frame_rate") or {}).get("value"),
-            "bitrate": video.get("bitrate"),
-            "container": summary.get("container"),
-            "go2rtcChannel": stream_name,
-            "streamUrl": stream_url,
-            "audioCodec": audio.get("codec"),
-            "audioSampleRate": audio.get("sample_rate"),
-            "audioChannels": audio.get("channels"),
-        }
+        streams_section[f"stream{idx}"] = {**_onboarding_stream_entry(stream_name, summary), "streamUrl": stream_url}
         mapped.append(channel_label)
 
     firmware_version = (payload.get("firmwareVersion") or "").strip()
@@ -1280,11 +1504,7 @@ def unifi_api_start(payload: dict = Body(None)):
     runtime = _get_unifi_runtime()
     filename = (payload or {}).get("settings")
     if filename:
-        settings_dir = Path(__file__).resolve().parent.parent / "Unifi" / "camera_data"
-        settings_path = (settings_dir / filename).resolve()
-        if settings_dir not in settings_path.parents or not settings_path.exists():
-            raise HTTPException(status_code=404, detail="settings file not found")
-        runtime = _set_unifi_runtime(settings_path)
+        runtime = _set_unifi_runtime(_settings_path_or_404(filename))
     runtime.api_service.start()
     return unifi_status()
 
@@ -1297,7 +1517,7 @@ def unifi_api_stop():
 
 
 def _list_camera_settings():
-    settings_dir = Path(__file__).resolve().parent.parent / "Unifi" / "camera_data"
+    settings_dir = (Path(__file__).resolve().parent.parent / "Unifi" / "camera_data").resolve()
     files = sorted(settings_dir.glob("*_Settings.json"))
     cameras = []
     for path in files:
@@ -1334,6 +1554,8 @@ def _list_camera_settings():
                 "canAdopt": bool(can_adopt),
                 "status": status,
                 "wssRunning": wss_running,
+                "lastError": process_state_store.get(f"cameras.{path.name}.last_error", ""),
+                "wssLastError": process_state_store.get(f"cameras.{path.name}.wss_last_error", ""),
                 "go2rtcChannel": go2rtc_channel,
                 "path": str(path),
             }
@@ -1346,15 +1568,19 @@ def unifi_list_cameras():
     return {"cameras": _list_camera_settings()}
 
 
-@app.post("/api/unifi/camera/start")
-def unifi_start_camera(payload: dict = Body(...)):
-    filename = (payload.get("settings") or "").strip()
-    if not filename:
-        raise HTTPException(status_code=400, detail="settings is required")
-    settings_dir = Path(__file__).resolve().parent.parent / "Unifi" / "camera_data"
+def _settings_path_or_404(filename: str) -> Path:
+    # Resolve both sides: in Docker CAMERA_DATA_DIR is a symlink, and comparing the resolved file
+    # against the unresolved directory rejected every settings file there.
+    settings_dir = CAMERA_DATA_DIR.resolve()
     settings_path = (settings_dir / filename).resolve()
     if settings_dir not in settings_path.parents or not settings_path.exists():
         raise HTTPException(status_code=404, detail="settings file not found")
+    return settings_path
+
+
+def _start_camera(filename: str) -> None:
+    """Start the full camera runtime for one settings file (shared by the endpoint and restore)."""
+    settings_path = _settings_path_or_404(filename)
 
     runtime = _set_unifi_runtime(settings_path)
     runtime.stop_all()
@@ -1362,7 +1588,7 @@ def unifi_start_camera(payload: dict = Body(...)):
     can_adopt = runtime.settings.get("canAdopt", True)
     runtime._start_uptime()
     if can_adopt:
-        if process_state_store.get("discovery.running", False):
+        if _discovery_locked():
             raise HTTPException(status_code=409, detail="Discovery already running")
         runtime.discovery_service.start()
         process_state_store.update(
@@ -1376,7 +1602,20 @@ def unifi_start_camera(payload: dict = Body(...)):
     runtime.api_service.start()
     runtime.upload_service.start()
     runtime.wss_service.start()
-    process_state_store.update({f"cameras.{filename}.status": "running"})
+    process_state_store.update(
+        {
+            f"cameras.{filename}.status": "running",
+            f"cameras.{filename}.last_error": "",
+        }
+    )
+
+
+@app.post("/api/unifi/camera/start")
+def unifi_start_camera(payload: dict = Body(...)):
+    filename = (payload.get("settings") or "").strip()
+    if not filename:
+        raise HTTPException(status_code=400, detail="settings is required")
+    _start_camera(filename)
     return unifi_status()
 
 
@@ -1390,25 +1629,22 @@ def unifi_stop_camera(payload: dict = Body(...)):
     process_state_store.update(
         {
             f"cameras.{filename}.status": "stopped",
+            f"cameras.{filename}.last_error": "",
             "discovery.running": False,
             "discovery.camera": "",
+            "discovery.last_error": "",
         }
     )
     return unifi_status()
 
 
-@app.post("/api/unifi/discovery/start")
-def unifi_discovery_start(payload: dict = Body(None)):
+def _start_discovery(filename: str | None) -> None:
+    """Start the discovery responder, optionally for a specific settings file."""
     runtime = _get_unifi_runtime()
     _sync_discovery_state(runtime)
-    filename = (payload or {}).get("settings")
     if filename:
-        settings_dir = Path(__file__).resolve().parent.parent / "Unifi" / "camera_data"
-        settings_path = (settings_dir / filename).resolve()
-        if settings_dir not in settings_path.parents or not settings_path.exists():
-            raise HTTPException(status_code=404, detail="settings file not found")
-        runtime = _set_unifi_runtime(settings_path)
-    if process_state_store.get("discovery.running", False):
+        runtime = _set_unifi_runtime(_settings_path_or_404(filename))
+    if _discovery_locked():
         raise HTTPException(status_code=409, detail="Discovery already running")
     runtime.discovery_service.start()
     process_state_store.update(
@@ -1419,6 +1655,11 @@ def unifi_discovery_start(payload: dict = Body(None)):
             "discovery.last_error": "",
         }
     )
+
+
+@app.post("/api/unifi/discovery/start")
+def unifi_discovery_start(payload: dict = Body(None)):
+    _start_discovery((payload or {}).get("settings"))
     return unifi_status()
 
 
@@ -1430,9 +1671,25 @@ def unifi_discovery_stop():
         {
             "discovery.running": False,
             "discovery.camera": "",
+            "discovery.last_error": "",
         }
     )
     return unifi_status()
+
+
+def _start_wss(filename: str) -> None:
+    """Start a WSS manager for one settings file."""
+    settings_path = _settings_path_or_404(filename)
+    runtime = _get_wss_runtime(settings_path)
+    if runtime.wss_service.status().running:
+        raise HTTPException(status_code=409, detail="WSS already running for this settings file")
+    runtime.wss_service.start()
+    process_state_store.update(
+        {
+            f"cameras.{filename}.wss": "running",
+            f"cameras.{filename}.wss_last_error": "",
+        }
+    )
 
 
 @app.post("/api/unifi/wss/start")
@@ -1440,15 +1697,7 @@ def unifi_wss_start(payload: dict = Body(...)):
     filename = (payload.get("settings") or "").strip()
     if not filename:
         raise HTTPException(status_code=400, detail="settings is required")
-    settings_dir = Path(__file__).resolve().parent.parent / "Unifi" / "camera_data"
-    settings_path = (settings_dir / filename).resolve()
-    if settings_dir not in settings_path.parents or not settings_path.exists():
-        raise HTTPException(status_code=404, detail="settings file not found")
-    runtime = _get_wss_runtime(settings_path)
-    if runtime.wss_service.status().running:
-        raise HTTPException(status_code=409, detail="WSS already running for this settings file")
-    runtime.wss_service.start()
-    process_state_store.update({f"cameras.{filename}.wss": "running"})
+    _start_wss(filename)
     return unifi_status()
 
 
@@ -1461,7 +1710,7 @@ def unifi_wss_stop(payload: dict = Body(...)):
     if runtime is None:
         raise HTTPException(status_code=404, detail="WSS runtime not found")
     runtime.wss_service.stop()
-    process_state_store.update({f"cameras.{filename}.wss": "stopped"})
+    process_state_store.update({f"cameras.{filename}.wss": "stopped", f"cameras.{filename}.wss_last_error": ""})
     return unifi_status()
 
 
@@ -1477,6 +1726,204 @@ def unifi_upload_stop():
     runtime = _get_unifi_runtime()
     runtime.upload_service.stop()
     return unifi_status()
+
+
+# --------------------------------------------------------------------------- #
+# Simulation: camera events triggered by hand (see Unifi/sim/)                 #
+# --------------------------------------------------------------------------- #
+MAX_PULSE_SECONDS = 300
+
+
+def _sim_wss(camera: Optional[str] = None):
+    """Websocket service and logger for simulation: a Bridge camera (`camera` = settings file)
+    or, without one, the single legacy runtime."""
+    if camera:
+        runtime = camera_manager.runtimes.get(camera)
+        if runtime is None:
+            raise HTTPException(status_code=409, detail=f"{camera} is not running")
+        return runtime.wss_service, runtime.wss_log
+    runtime = _get_unifi_runtime()
+    return runtime.wss_service, runtime.wss_log
+
+
+@app.get("/api/sim/daynight")
+def sim_daynight_status(camera: Optional[str] = None):
+    return _sim_wss(camera)[0].day_night_status()
+
+
+@app.post("/api/sim/daynight")
+def sim_daynight(payload: dict = Body(...), camera: Optional[str] = None):
+    """Simulated day/night. Body: {"scene": "DAY"|"NIGHT", "lux": optional int}.
+
+    Sends EventIspSceneStatus to Protect; GetIlluminance then answers with the lux value.
+    """
+    from Unifi.wss_manager import NotConnectedError
+
+    try:
+        sent = _sim_wss(camera)[0].simulate_scene(str(payload.get("scene") or ""), payload.get("lux"))
+    except NotConnectedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"sent": sent}
+
+
+@app.get("/api/sim/audio")
+def sim_audio_status(camera: Optional[str] = None):
+    return _sim_wss(camera)[0].audio_status()
+
+
+@app.post("/api/sim/audio")
+def sim_audio(payload: dict = Body(...), camera: Optional[str] = None):
+    """Simulated audio detection (EventSmartAudio).
+
+    Body: {"type": "alrmSmoke"|"alrmCmonx"|"alrmSiren"|"alrmBabyCry"|"alrmSpeak"|"alrmBark"|
+    "alrmBurglar"|"alrmCarHorn"|"alrmGlassBreak", "seconds": 5, "level": 80}.
+    Runs in the background. 409 if not connected or one is running.
+    """
+    from Unifi.sim.audio import AudioStateError
+    from Unifi.wss_manager import NotConnectedError
+
+    audio_type = str(payload.get("type") or "").strip()
+    try:
+        seconds = float(payload.get("seconds", 5))
+        level = int(payload.get("level", 80))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="seconds and level must be numbers")
+    if not (1 <= seconds <= MAX_PULSE_SECONDS):
+        raise HTTPException(status_code=400, detail=f"seconds must be between 1 and {MAX_PULSE_SECONDS}")
+    wss, _ = _sim_wss(camera)
+    try:
+        sent = wss.simulate_audio(audio_type, seconds, level)
+    except (NotConnectedError, AudioStateError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"sent": sent, "endsInSeconds": seconds}
+
+
+@app.get("/api/sim/smart")
+def sim_smart_status(camera: Optional[str] = None):
+    return _sim_wss(camera)[0].smart_status()
+
+
+@app.post("/api/sim/smart")
+def sim_smart(payload: dict = Body(...), camera: Optional[str] = None):
+    """Simulated smart detection (EventSmartDetect): one object crosses the frame.
+
+    Body: {"objectType": "person"|"vehicle"|"animal", "seconds": 8, "confidence": 85, "reVerifyEligible": false}.
+    reVerifyEligible (optional, default false): the leave snapshot asks Protect for second-stage verification.
+    reVerificationSnapshotPath (optional string): added to the leave snapshot, as a real G4 Dome sends it.
+    Runs in the background; GET /api/sim/smart shows progress. 409 if not connected or one is running.
+    """
+    from Unifi.sim.smart_detect import SmartDetectStateError
+    from Unifi.wss_manager import NotConnectedError
+
+    object_type = str(payload.get("objectType") or "person").strip()
+    try:
+        seconds = float(payload.get("seconds", 8))
+        confidence = int(payload.get("confidence", 85))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="seconds and confidence must be numbers")
+    if not (1 <= seconds <= MAX_PULSE_SECONDS):
+        raise HTTPException(status_code=400, detail=f"seconds must be between 1 and {MAX_PULSE_SECONDS}")
+    re_verify = payload.get("reVerifyEligible", False)
+    if not isinstance(re_verify, bool):
+        raise HTTPException(status_code=400, detail="reVerifyEligible must be true or false")
+    re_path = payload.get("reVerificationSnapshotPath")
+    if re_path is not None and (not isinstance(re_path, str) or not re_path or len(re_path) > 256):
+        raise HTTPException(status_code=400, detail="reVerificationSnapshotPath must be a non-empty string (max 256)")
+    wss, _ = _sim_wss(camera)
+    try:
+        sent = wss.simulate_smart_detect(object_type, seconds, confidence, re_verify_eligible=re_verify,
+                                         re_verification_snapshot_path=re_path)
+    except (NotConnectedError, SmartDetectStateError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"sent": sent, "endsInSeconds": seconds}
+
+
+@app.post("/api/sim/package")
+def sim_package(payload: dict = Body(default={}), camera: Optional[str] = None):
+    """Simulated package detection: one EventSmartDetect "packageDetected" (Unifi/package_detect.py).
+
+    Body: {"confidence": 80, "zone": optional zone id (default: the first zone Protect set to package,
+    else 1)}. 400 if package detection is off for the camera, 409 if not connected.
+    """
+    from Unifi.wss_manager import NotConnectedError
+
+    try:
+        confidence = int((payload or {}).get("confidence", 80))
+        zone = (payload or {}).get("zone")
+        zone = int(zone) if zone is not None else None
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="confidence and zone must be numbers")
+    wss, _ = _sim_wss(camera)
+    try:
+        sent = wss.simulate_package(confidence, zone)
+    except NotConnectedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"sent": sent}
+
+
+@app.get("/api/sim/motion")
+def sim_motion_status(camera: Optional[str] = None):
+    return _sim_wss(camera)[0].motion_status()
+
+
+@app.post("/api/sim/motion")
+def sim_motion(payload: dict = Body(...), camera: Optional[str] = None):
+    """Simulated motion (EventSmartMotion). Body: {"state": "start"|"stop"|"pulse", "seconds": 10, "level": 100}.
+
+    "pulse" sends start now and stop after `seconds` (1-300).
+    409 when the camera websocket is not connected or the state does not allow it.
+    """
+    import threading
+
+    from Unifi.sim.motion import MotionStateError
+    from Unifi.wss_manager import NotConnectedError
+
+    state = str(payload.get("state") or "").strip().lower()
+    if state not in ("start", "stop", "pulse"):
+        raise HTTPException(status_code=400, detail="state must be start, stop or pulse")
+    level = payload.get("level")
+    if level is not None:
+        try:
+            level = int(level)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="level must be an integer")
+    seconds = payload.get("seconds", 10)
+    try:
+        seconds = float(seconds)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="seconds must be a number")
+    if state == "pulse" and not (1 <= seconds <= MAX_PULSE_SECONDS):
+        raise HTTPException(status_code=400, detail=f"seconds must be between 1 and {MAX_PULSE_SECONDS}")
+
+    wss, sim_log = _sim_wss(camera)
+    edge = "start" if state == "pulse" else state
+    try:
+        sent = wss.simulate_motion(edge, level)
+    except (NotConnectedError, MotionStateError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="timed out sending on the camera websocket")
+
+    if state == "pulse":
+        def _stop_later():
+            try:
+                wss.simulate_motion("stop")
+            except Exception as exc:  # connection may have dropped; state is reset on disconnect
+                sim_log.warning("SIM: pulse stop failed: %s", exc)
+
+        threading.Timer(seconds, _stop_later).start()
+
+    return {"sent": sent, "status": wss.motion_status(), "stopsInSeconds": seconds if state == "pulse" else None}
 
 
 @app.get("/api/settings")

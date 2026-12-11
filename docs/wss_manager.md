@@ -28,10 +28,10 @@ hello handshake, responds to controller commands, and emits minimal camera event
 - Optional replay traces (local capture directory).
 
 ### WSS Connection Information
-- Endpoint: `wss://192.0.2.10:7442/camera/1.0/ws?token=kwriu7hRFqfQPR5yx9lcSmGjX61q8TNH`
+- Endpoint: `wss://192.0.2.10:7442/camera/1.0/ws?token=ExampleToken00000000000000000000`
 - Subprotocol: `secure_transfer`
 - Headers:
-  - `Camera-Mac`: lowercase, no colons (example: `68d79ae592d3`)
+  - `Camera-Mac`: lowercase, no colons (example: `00005e005310`)
   - `Camera-Model`: hex model id (example: `0xa573`)
 
 ### Message Flow
@@ -52,12 +52,13 @@ hello handshake, responds to controller commands, and emits minimal camera event
 - [EventSmartDetect](#eventsmartdetect): smart detection events.
 - [EventSmartAudio](#eventsmartaudio): audio alarm events.
 - [EventSmartMotion](#eventsmartmotion): motion events.
-- EventAnalytics: analytics events (motion path).
+- [EventAnalytics](#eventanalytics): analytics events (motion path).
 - MCUEventMessage: doorbell and MCU events.
 - EventUpdateFirmwareFailure: firmware update failure status.
 - [EventUpdateFirmwareStatus](#eventupdatefirmwarestatus): firmware update progress.
 - EventIspSceneStatus: day/night scene updates.
-- EventFeatureFlagsUpdated: feature flags refresh.
+- [EventFeatureFlagsUpdated](#eventfeatureflagsupdated): feature flags refresh.
+- [EventStreamChanged](#eventstreamchanged): stream state change signal.
 - EventTransferRequestStatus: transfer failure status.
 - EventIspSettingsChanged: ISP settings changed event.
 - EventPinReset: pin reset event.
@@ -102,7 +103,7 @@ hello handshake, responds to controller commands, and emits minimal camera event
 - ChangeSmartDetectSettings: smart detect configuration.
 - ChangeSmartMotionSettings: smart motion configuration.
 - ChangeSoundLedSettings: sound/LED configuration.
-- ChangeTalkbackSettings: talkback audio configuration.
+- ChangeTalkbackSettings: talkback audio configuration; the reply carries the UDP port this camera listens on (docs/talkback.md).
 - [`ChangeVideoSettings`](#changevideosettings): controller video configuration update.
 - CustomAnimOperation: custom animation operation.
 - DoorAccessGetHubMac: request door access hub MAC.
@@ -124,7 +125,7 @@ hello handshake, responds to controller commands, and emits minimal camera event
 - TestAndApplyNetworkSettings: network settings test/apply.
 - TurnOnColorNightVision: color night vision request.
 - TurnOnFlashlightBriefly: flashlight request.
-- UpdateFaceDBRequest: face DB update request.
+- [UpdateFaceDBRequest](#updatefacedbrequest): face DB update request.
 - [UpdateFirmwareRequest](#updatefirmwarerequest): firmware update request.
 - UpdateUsernamePassword: credentials update.
   
@@ -168,7 +169,7 @@ Errors / Failure Modes
 
 Example
 ```json
-{"from":"ubnt_avclient","to":"UniFiVideo","functionName":"ubnt_avclient_hello","messageId":0,"inResponseTo":0,"payload":{"adoptionCode":"","connectionHost":"192.0.2.10","connectionSecurePort":7442,"features":{},"fwVersion":"UVC.S5L.v5.1.217","semver":"5.1.217","hwrev":10,"ip":"192.0.2.84","mac":"68D79AE592D3","model":"UVC G4 Dome","name":"G4 Dome","protocolVersion":67,"rebootTimeoutSec":30,"upgradeTimeoutSec":150,"uptime":0}}
+{"from":"ubnt_avclient","to":"UniFiVideo","functionName":"ubnt_avclient_hello","messageId":0,"inResponseTo":0,"payload":{"adoptionCode":"","connectionHost":"192.0.2.10","connectionSecurePort":7442,"features":{},"fwVersion":"UVC.S5L.v5.1.217","semver":"5.1.217","hwrev":10,"ip":"192.0.2.84","mac":"00005E005310","model":"UVC G4 Dome","name":"G4 Dome","protocolVersion":67,"rebootTimeoutSec":30,"upgradeTimeoutSec":150,"uptime":0}}
 ```
 
 Tests
@@ -216,7 +217,7 @@ Example (Controller -> Camera)
 
 Example (Camera -> Controller)
 ```json
-{"from":"ubnt_avclient","to":"UniFiVideo","functionName":"ubnt_avclient_paramAgreement","messageId":78249995,"inResponseTo":10156,"payload":{"authToken":"kwriu7hRFqfQPR5yx9lcSmGjX61q8TNH"}}
+{"from":"ubnt_avclient","to":"UniFiVideo","functionName":"ubnt_avclient_paramAgreement","messageId":78249995,"inResponseTo":10156,"payload":{"authToken":"ExampleToken00000000000000000000"}}
 ```
 
 Tests
@@ -375,6 +376,52 @@ Tests
 Evidence
 - Observed controller trace (local capture).
 
+#### EventAnalytics
+Overview
+Use this message to send analytics events from camera to controller. The controller
+handles it the same way as EventSmartMotion and maps `eventType`/`edgeType` to
+motion topics.
+
+Direction
+Camera -> Controller
+
+Expected Response
+None (controller consumes events asynchronously).
+
+Supported eventType Values
+From controller message handlers:
+- `pulse` (translated to `motion.pulse`)
+- `motion` (combined with `edgeType` to form `motion.start`/`motion.stop`)
+
+Supported edgeType Values
+Observed in traces:
+- `start`
+- `stop`
+
+Payload Schema
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| eventType | string | yes | See supported values. |
+| edgeType | string | yes | See supported values. |
+| clockWall | number | no | Wall clock timestamp (ms). |
+| clockMonotonic | number | no | Monotonic clock (ms). |
+| zones | object | no | Motion zones or region data. |
+
+Errors / Failure Modes
+- Unknown `eventType`/`edgeType` combinations may be ignored by the controller.
+
+Example
+```json
+{"from":"ubnt_avclient","to":"UniFiVideo","functionName":"EventAnalytics","messageId":1151,"inResponseTo":0,"payload":{"eventType":"motion","edgeType":"start","clockWall":1766543821684}}
+```
+
+Tests
+- Replay: use a local trace replay tool.
+- Live: start the web control service, then `POST /api/unifi/wss/start`
+
+Evidence
+- Observed controller trace (local capture).
+
 #### EventSmartAudio
 Overview
 Use this message to send audio alarm events (smoke, siren, baby cry, etc.) from
@@ -426,6 +473,36 @@ Tests
 Evidence
 - Observed controller trace (local capture).
 
+#### EventFeatureFlagsUpdated
+Overview
+Use this message to refresh controller-side feature flags for the camera. This
+is typically sent shortly after handshake.
+
+Direction
+Camera -> Controller
+
+Expected Response
+None (controller consumes updates asynchronously).
+
+Payload Schema
+- `features` (object) mirrors the feature flags sent in `ubnt_avclient_hello`.
+
+Notes
+- Controller handler forwards payload into the feature-flag update pipeline.
+- Send after hello/paramAgreement to signal capabilities before stream selection.
+
+Example
+```json
+{"from":"ubnt_avclient","to":"UniFiVideo","functionName":"EventFeatureFlagsUpdated","messageId":1202,"inResponseTo":0,"payload":{"features":{"hdr":true,"mic":true,"speaker":true}}}
+```
+
+Tests
+- Replay: use a local trace replay tool.
+- Live: start the web control service, then `POST /api/unifi/wss/start`
+
+Evidence
+- Observed controller trace (local capture) and controller handler behavior.
+
 #### EventUpdateFirmwareStatus
 Overview
 Use this message to report firmware update progress from camera to controller.
@@ -452,6 +529,35 @@ Errors / Failure Modes
 Example
 ```json
 {"from":"ubnt_avclient","to":"UniFiVideo","functionName":"EventUpdateFirmwareStatus","messageId":1301,"inResponseTo":0,"payload":{"status":"FW_DOWNLOADING"}}
+```
+
+Tests
+- Replay: use a local trace replay tool.
+- Live: start the web control service, then `POST /api/unifi/wss/start`
+
+Evidence
+- Observed controller trace (local capture).
+
+#### EventStreamChanged
+Overview
+Use this message to signal a stream state change to the controller. The payload
+is commonly empty and treated as a heartbeat-style update.
+
+Direction
+Camera -> Controller
+
+Expected Response
+None (controller consumes event asynchronously).
+
+Payload Schema
+- Typically `{}` (empty object).
+
+Notes
+- Send after feature flags and after stream configuration changes.
+
+Example
+```json
+{"from":"ubnt_avclient","to":"UniFiVideo","functionName":"EventStreamChanged","messageId":1203,"inResponseTo":0,"payload":{}}
 ```
 
 Tests
@@ -502,6 +608,16 @@ Default Values
 
 Errors / Failure Modes
 - Invalid payload shape may trigger controller retries or WSS close.
+- Protect 7.3.74 gives each request 5000 ms and rejects a later reply (`Request 'ChangeVideoSettings'
+  rejected. Request timed out.` in `errors.log` / `cameras.log`); the channel values in it are then
+  lost. At each connect it sends several ChangeVideoSettings back to back, and the Bridge handles
+  one message at a time. So the Bridge replies first, from the request and the stored/learned
+  values (everything Protect reads from it), and starts the snapshot ingest and
+  the 7550 forwarders afterwards: one background worker per connection, in request order,
+  cancelled when the connection ends. Per channel it adds its own `status` (`queued`),
+  `destination` and `pushMode`, which Protect does not read; the outcome (`started` / `stopped` +
+  `reason`) is stored in `videoSettings`. A forwarder that fails is logged (no error reply);
+  Protect sees no push and asks again.
 
 Example (Controller -> Camera)
 ```json
@@ -536,7 +652,7 @@ or defaults.
 Request Handling
 - Empty payload: return cached `lastReceived.ChangeIspSettings` if present; otherwise
   reply with `DEFAULT_CHANGE_ISP_PAYLOAD` and persist it as the last received state.
-- Non-empty payload: apply fields to the ISP driver, persist the payload as
+- Non-empty payload: apply fields to the ISP handler, persist the payload as
   `lastReceived.ChangeIspSettings`, and reply with the applied payload.
 
 Payload Schema
@@ -627,11 +743,54 @@ Tests
 Evidence
 - Observed controller trace (local capture).
 
+#### UpdateFaceDBRequest
+Overview
+Use this message to request a face database update from the camera.
+
+Direction
+Controller -> Camera
+
+Expected Response
+Camera replies with `UpdateFaceDBRequest` status when `responseExpected: true`.
+
+Payload Schema
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| uri | string | yes | Face DB download URL. |
+
+Response Schema
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| statusCode | number | yes | 0 on success. |
+| status | string | yes | `ok` on success. |
+| deviceID | string | yes | Camera MAC (no colons). |
+| uri | string | no | Echoed request URI. |
+
+Errors / Failure Modes
+- Missing `uri` should result in a non-zero status reply when `responseExpected` is true.
+
+Example (Controller -> Camera)
+```json
+{"from":"UniFiVideo","to":"ubnt_avclient","responseExpected":true,"functionName":"UpdateFaceDBRequest","messageId":10183,"inResponseTo":0,"payload":{"uri":"https://<controller_ip>:7444/internal/face-db/latest?type=known"}}
+```
+
+Example (Camera -> Controller)
+```json
+{"from":"ubnt_avclient","to":"UniFiVideo","functionName":"UpdateFaceDBRequest","messageId":21,"inResponseTo":10183,"payload":{"statusCode":0,"status":"ok","deviceID":"<mac>","uri":"https://<controller_ip>:7444/internal/face-db/latest?type=known"}}
+```
+
+Tests
+- Replay: use a local trace replay tool.
+- Live: start the web control service, then `POST /api/unifi/wss/start`
+
+Evidence
+- Observed controller trace (local capture).
+
 ### Definitions
 - `semver`: `X.Y.Z` format used by controller semver checks. Example: `5.1.217`.
 - `fwVersion`: full firmware string. Example: `UVC.S5L.v5.1.217`.
 - `protocolVersion`: WSS protocol integer. Example: `67`.
-- `authToken`: token returned in `ubnt_avclient_paramAgreement`. Example: `kwriu7hRFqfQPR5yx9lcSmGjX61q8TNH`.
+- `authToken`: token returned in `ubnt_avclient_paramAgreement`. Example: `ExampleToken00000000000000000000`.
 - `enableStatusCodes`: controller requests status codes in replies. Example: `true`.
 - `useHeartbeats`: controller toggles heartbeat loop. Example: `false`.
 - `heartbeatsTimeoutMs`: heartbeat timeout in milliseconds. Example: `60000`.
@@ -675,6 +834,7 @@ Evidence
 - `timeoutMs`: firmware update timeout in ms. Example: `600000`.
 - `md5`: firmware checksum. Example: `4dc0449f9a09e733d27f517f88de9821`.
 - `fwPath`: controller firmware path. Example: `/srv/unifi-protect/downloads/firmware.bin`.
+- `uri`: face DB download URL. Example: `https://<controller_ip>:7444/internal/face-db/latest?type=known`.
 
 ### Error Handling
 - Invalid `semver` triggers controller handshake failure.
@@ -723,10 +883,10 @@ Use these example values in all docs and snippets (random, realistic, and safe):
 - `<subnet>`: `192.0.2.0/24`
 - `<controller_ip>`: `192.0.2.10`
 - `<camera_ip>`: `192.0.2.84`
-- `<mac>`: `68D79AE592D3`
-- `<mac_colon>`: `68:D7:9A:E5:92:D3`
+- `<mac>`: `00005E005310`
+- `<mac_colon>`: `00:00:5E:00:53:10`
 - `<model_id>`: `0xa573`
-- `<uuid>`: `a429fbf9-1464-4ab8-89a8-bfb08ff9c445`
-- `<token>`: `kwriu7hRFqfQPR5yx9lcSmGjX61q8TNH`
+- `<uuid>`: `00000000-0000-4000-8000-000000000001`
+- `<token>`: `ExampleToken00000000000000000000`
 - `<stream_name>`: `cam_g4_dome_720p`
 - `<controller_name>`: `Unifi Protect`

@@ -1,0 +1,54 @@
+name: Check
+
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+jobs:
+  check:
+    # Fast checks on every pull request: byte-compile, import smoke test, tests.
+    name: check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install requirements
+        run: |
+          python -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q --upgrade pip
+          /tmp/venv/bin/pip install -q -r requirements.txt pytest
+          /tmp/venv/bin/python --version
+
+      - name: Byte-compile
+        run: /tmp/venv/bin/python -m compileall -q Unifi Web Modules
+
+      - name: Import smoke test
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          /tmp/venv/bin/python - <<'PY'
+          import Unifi.services.runtime
+          import Unifi.wss_manager
+          import Unifi.drivers.stream_driver
+          import Web.app
+          print("imports ok")
+          PY
+
+      - name: Tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          if find . -path ./test-dev -prune -o -name 'test_*.py' -print | grep -q .; then
+            /tmp/venv/bin/python -m pytest -q --ignore=test-dev
+          else
+            echo "No tests yet."
+          fi

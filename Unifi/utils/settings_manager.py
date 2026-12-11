@@ -1,5 +1,8 @@
 import json
+import os
+import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
@@ -49,6 +52,13 @@ class SettingsManager:
             try:
                 self._data = json.loads(self.settings_path.read_text(encoding="utf-8"))
             except Exception:
+                # Keep the unreadable file instead of silently overwriting it with an
+                # (almost) empty one on the next save.
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                try:
+                    shutil.copy2(self.settings_path, self.settings_path.with_name(f"{self.settings_path.name}.corrupt-{stamp}"))
+                except OSError:
+                    pass
                 self._data = {}
         if defaults:
             changed = False
@@ -58,7 +68,18 @@ class SettingsManager:
                 self._save()
 
     def _save(self) -> None:
-        self.settings_path.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
+        """Atomic save: write a temp file, flush it to disk, then rename it over the old one.
+
+        The settings are rewritten on most controller messages; an in-place write cut short by a
+        container stop or crash left a truncated file (lost adoption token). A rename is atomic,
+        so the file is always either the old or the new version.
+        """
+        tmp = self.settings_path.with_name(f"{self.settings_path.name}.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(self._data, indent=2))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.settings_path)
 
     def _get_nested(self, dotted_key: str, default: Any = None) -> Any:
         parts = dotted_key.split(".")

@@ -42,7 +42,7 @@ from urllib.error import HTTPError
 @dataclass(frozen=True)
 class FinalFlightCheck:
     """
-    Static “source of truth” settings derived from the observed stream in test-dev/target video format.md.
+    Static “source of truth” settings derived from the observed stream of a real camera.
     Terminology:
       - enforce_*: must be forced to this value (observed)
       - report_*: values we report to the controller but do not force (observed/not verified)
@@ -528,7 +528,7 @@ def _arp_lookup(ip: str) -> str | None:
         parts = line.split()
         if len(parts) >= 4 and parts[0] == ip:
             mac = parts[3].lower()
-            if mac != "00:00:00:00:00:00":
+            if mac != "00:00:00:00:00:00":  # publish-ok (incomplete ARP entry)
                 return mac
     return None
 
