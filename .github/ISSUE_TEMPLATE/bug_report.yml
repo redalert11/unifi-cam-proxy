@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in the Bridge doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you paste anything, remove your console's name, IP and MAC addresses, camera names and event text.
+        Security problems go privately, not in a public issue: see [SECURITY.md](https://github.com/redalert11/unifi-cam-proxy/blob/main/SECURITY.md).
+  - type: input
+    id: protect-version
+    attributes:
+      label: Protect version
+      placeholder: "7.4.114"
+    validations:
+      required: true
+  - type: input
+    id: bridge-version
+    attributes:
+      label: Bridge version or commit
+      description: The web page's footer shows the version.
+      placeholder: "0.9.0, or the commit id"
+    validations:
+      required: true
+  - type: input
+    id: camera
+    attributes:
+      label: Camera
+      description: The model and how it connects (ONVIF, RTSP, Tapo, ...).
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: How you run the Bridge
+      options:
+        - Docker with macvlan
+        - Docker with another network
+        - Other
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened and what you expected
+      description: The steps that lead to it, what you saw, and what you expected to see.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: From the Logs page or the container log, redacted.
+      render: text
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Redaction
+      options:
+        - label: I removed my console's name, addresses, camera names and event text.
+          required: true

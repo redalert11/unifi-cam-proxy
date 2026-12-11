@@ -5,6 +5,7 @@
 - Tested with UniFi Protect 7.4.114.
 - Removed the dev container and the old single-camera image.
 - README badges for the tested Protect version, the Bridge version, CI and the licence.
+- A new contributing guide, issue forms for bugs and feature requests, and a pull request template.
 
 ## 0.9.0 (first public release)
 

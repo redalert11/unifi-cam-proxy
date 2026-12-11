@@ -1,0 +1,20 @@
+name: Feature request
+description: Something the Bridge should do that it doesn't yet.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you want to do
+      description: The problem or the use, not the solution yet.
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: How it could work
+  - type: textarea
+    id: protect-today
+    attributes:
+      label: What Protect does today
+      description: Where you saw it (a UniFi camera, the app, a log) and the Protect version.
