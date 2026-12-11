@@ -10,13 +10,13 @@ part keeps its own licence.
 | --- | --- | --- |
 | [unifi-cam-proxy](https://github.com/keshavdv/unifi-cam-proxy) by Keshav Varma and contributors | MIT | This repository is a fork of it. The original notice is kept in [`LICENSES/MIT-unifi-cam-proxy.txt`](LICENSES/MIT-unifi-cam-proxy.txt). |
 
-## Bundled in the container images
+## Bundled in the container image
 
 | Component | Licence | Where |
 | --- | --- | --- |
 | [Frigate](https://github.com/blakeblackshear/frigate) | MIT | Base image of the Bridge image (`docker/bridge/Dockerfile`). Frigate's image brings its own components (ffmpeg, detectors, s6-overlay, ...) under their own licences. |
-| [go2rtc](https://github.com/AlexxIT/go2rtc) by Alexey Khit | MIT | Downloaded into the plain image (`Dockerfile`); comes with Frigate in the Bridge image. |
-| Debian packages (ffmpeg, openssl, tshark, curl, iputils-ping, tzdata) | Their own licences (tshark is GPL-2.0-or-later, ffmpeg LGPL/GPL) | Installed with `apt-get` in the images; separate programs, not linked into the Bridge. |
+| [go2rtc](https://github.com/AlexxIT/go2rtc) by Alexey Khit | MIT | Comes with Frigate's image. |
+| Debian packages (openssl, tzdata) | Their own licences | Installed with `apt-get` in `docker/bridge/Dockerfile`; separate programs, not linked into the Bridge. |
 
 ## Fonts bundled with the web page
 

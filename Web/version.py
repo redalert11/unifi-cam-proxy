@@ -5,4 +5,4 @@ Raise BRIDGE_VERSION with a release; raise TESTED_PROTECT when a newer Protect h
 (docs/compatibility/).
 """
 BRIDGE_VERSION = "0.9.0"
-TESTED_PROTECT = "7.3.74"
+TESTED_PROTECT = "7.4.114"

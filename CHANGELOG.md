@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Tested with UniFi Protect 7.4.114.
+- Removed the dev container and the old single-camera image.
+- README badges for the tested Protect version, the Bridge version, CI and the licence.
+
 ## 0.9.0 (first public release)
 
 - Any RTSP or ONVIF camera shows up in UniFi Protect as a UniFi camera: discovery, adoption, settings, firmware

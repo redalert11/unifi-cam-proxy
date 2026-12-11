@@ -317,7 +317,7 @@ web_log_path = (Path(__file__).resolve().parent.parent / "logs" / "webserver.log
 WEB_LOG_MAX_BYTES = 5_000_000
 WEB_LOG_BACKUP_COUNT = 3
 
-# In Docker this path is a symlink to /data/camera_data (see Dockerfile).
+# In Docker this path is a symlink to /data/camera_data (see docker/bridge/Dockerfile).
 CAMERA_DATA_DIR = Path(__file__).resolve().parent.parent / "Unifi" / "camera_data"
 
 restore_logger = logging.getLogger("uvicorn.error")

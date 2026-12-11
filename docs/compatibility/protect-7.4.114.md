@@ -1,8 +1,9 @@
 # Protect 7.4.114: what changes for the Bridge
 
-Checked 2026-12-09, before the console was updated. The base is Protect 7.3.74 (the version the Bridge is tested
-with). Both versions were taken from Ubiquiti's public download server (`fw-update.ui.com`), the Debian 13 package
-the console runs. 7.4.114 is on the `release` channel (stable). Ubiquiti's files are not in this repo.
+Checked 2026-12-09, before the console was updated. The base is Protect 7.3.74 (the version the Bridge was tested
+with at the time). Both versions were taken from Ubiquiti's public download server (`fw-update.ui.com`), the
+Debian 13 package the console runs. 7.4.114 is on the `release` channel (stable). Ubiquiti's files are not in
+this repo.
 
 **Short answer:** safe to update for the Bridge. Nothing found that should stop cameras connecting or the alarm
 webhook. Every point marked *live check* should be checked once after the update.
@@ -54,3 +55,6 @@ webhook. Every point marked *live check* should be checked once after the update
    the Bridge uses.
 3. Every finding above was confirmed in Protect itself, not only in the comparison. In particular, pan and tilt
    first looked removed and are in fact unchanged.
+4. Talk-back, live on 2026-12-11: Protect's talk button plays on the camera's speaker.
+5. The Alarm Manager webhook from an ESPHome alarm rule, live on 2026-12-11: the rule's call started the alarm
+   (HTTP 204, notification received).

@@ -266,7 +266,7 @@ class WssConfig:
     capture_unique: bool = True
     capture_unique_limit: int = 1000
     snapshot_debug: bool = False
-    snapshot_debug_dir: Path = Path("/workspaces/unifi-cam-proxy/debug_snaps")
+    snapshot_debug_dir: Path = Path(__file__).resolve().parents[1] / "debug_snaps"
     snapshot_debug_keep: int = 5
 
     @staticmethod

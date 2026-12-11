@@ -1,5 +1,10 @@
 # unifi-cam-proxy: the UniFi Bridge
 
+[![Tested with UniFi Protect 7.4.114](https://img.shields.io/badge/UniFi%20Protect-7.4.114%20tested-0559C9)](docs/compatibility.md)
+[![Bridge version 0.9.0](https://img.shields.io/badge/version-0.9.0-informational)](CHANGELOG.md)
+[![CI](https://github.com/redalert11/unifi-cam-proxy/actions/workflows/check.yml/badge.svg)](https://github.com/redalert11/unifi-cam-proxy/actions/workflows/check.yml)
+[![Licence: AGPL-3.0-or-later](https://img.shields.io/badge/licence-AGPL--3.0--or--later-blue)](LICENSE)
+
 The Bridge makes any RTSP or ONVIF camera show up in UniFi Protect as a UniFi camera. Protect adopts it,
 records it, shows it live on every device, and gets smart detections for it, even when the camera itself has
 none. One container runs all your cameras, and Protect stays the only place where you configure them.

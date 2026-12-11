@@ -1,5 +1,8 @@
 # Protect 7.3.74 camera protocol: compatibility
 
+> The message-by-message tables below were written against Protect 7.3.74. Protect 7.4.114 is checked too;
+> what changed is in [`compatibility/protect-7.4.114.md`](compatibility/protect-7.4.114.md).
+
 Every camera message in Protect 7.3.74 (everything Protect sends a camera or handles from one), and what
 the proxy does with it. Generated from the handler registry in `Unifi/wss_manager.py`; details and evidence in
 `docs/simulation.md`.

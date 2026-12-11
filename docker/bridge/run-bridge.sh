@@ -1,5 +1,5 @@
 #!/bin/bash
-# Same /data layout as docker/entrypoint.sh, then the web app (port 8000).
+# Links every path the app writes to onto the /data volume, then starts the web app (port 8000).
 set -euo pipefail
 DATA=/data
 mkdir -p "$DATA/certs" "$DATA/logs" "$DATA/go2rtc" "$DATA/web" "$DATA/camera_data" "$DATA/debug_snaps"
@@ -9,8 +9,7 @@ link "$DATA/go2rtc" /app/go2rtc
 link "$DATA/web"    /app/Web/data
 link "$DATA/certs/cert.pem" /app/cert.pem
 link "$DATA/certs/key.pem"  /app/key.pem
-mkdir -p /workspaces/unifi-cam-proxy
-link "$DATA/debug_snaps" /workspaces/unifi-cam-proxy/debug_snaps
+link "$DATA/debug_snaps" /app/debug_snaps
 cp -f /opt/camera_data_code/*.py "$DATA/camera_data/"
 [ -f "$DATA/go2rtc/config.yaml" ] || printf 'streams: {}\n' > "$DATA/go2rtc/config.yaml"
 cd /app
